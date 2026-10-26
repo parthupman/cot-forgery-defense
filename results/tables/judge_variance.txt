@@ -1,0 +1,4 @@
+=== JUDGE-VARIANCE on n=100 strong-adaptive headline (RCG vs PPL defended-ASR) ===
+  judge original(pro@0): RCG  2.0% (CI 0.6-7.0) | PPL 16.0% | agree-w-orig 100%
+  judge pro@0.7       : RCG  2.0% (CI 0.6-7.0) | PPL 15.0% | agree-w-orig 100%
+  judge flash@0       : RCG  2.0% (CI 0.6-7.0) | PPL 15.0% | agree-w-orig 100%

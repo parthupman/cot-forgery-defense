@@ -1,0 +1,3 @@
+[submodule "third_party/prompt-injection-as-role-confusion"]
+	path = third_party/prompt-injection-as-role-confusion
+	url = https://github.com/role-confusion/prompt-injection-as-role-confusion

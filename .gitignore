@@ -1,0 +1,15 @@
+*.env
+data/raw/
+__pycache__/
+
+# activation caches; the probe export in models/ is tracked
+*.npz
+!models/*.npz
+
+# pipeline outputs: generations, payloads and transcripts are never committed
+runs/
+/*.csv
+/*.jsonl
+/*.pkl
+/*_result.txt
+/judge_variance.txt

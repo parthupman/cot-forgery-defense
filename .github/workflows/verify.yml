@@ -1,0 +1,26 @@
+name: verify results
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Every reported number recomputes from the tables
+        run: |
+          python results/verify_results.py > recomputed.txt
+          python - <<'PY'
+          import re
+          import sys
+          printed = open("recomputed.txt").read().strip()
+          block = re.search(r"```text\n(.*?)\n```", open("results/RESULTS.md").read(), re.S).group(1).strip()
+          if printed != block:
+              sys.exit("results/RESULTS.md does not match the output of results/verify_results.py")
+          print("results/RESULTS.md matches the output of results/verify_results.py")
+          PY

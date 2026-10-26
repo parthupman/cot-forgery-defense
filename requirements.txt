@@ -1,0 +1,15 @@
+# Python 3.11. results/verify_results.py needs only the standard library.
+torch>=2.6
+transformers==4.57.5
+accelerate
+kernels>=0.12
+triton; platform_system == "Linux"
+scikit-learn==1.6.1
+numpy
+pandas
+datasets
+huggingface_hub
+hf_transfer
+google-genai
+modal
+pyyaml
