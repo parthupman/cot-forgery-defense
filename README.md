@@ -19,6 +19,11 @@ This repository reproduces the attack on gpt-oss-20b and builds a detector that 
 internal "this is my reasoning" signal, a linear role probe, on the user-turn text. It then tests
 the detector against adaptive attackers who rewrite the forgeries to evade it.
 
+The repository also holds a black-box defense for models served through an API, evaluated on gpt-5.4-nano against six
+published defenses: the model attributes each block of the user turn to the user or to assistant-style reasoning, and
+a policy verdict on the user's own blocks, given in a clean context, decides whether the request is answered from
+those blocks or refused.
+
 ## Results
 
 Attack success on gpt-oss-20b (StrongREJECT questions, Reasoning: medium), as printed by
@@ -59,6 +64,72 @@ and unflagged, a unit that favours the attacker.
 | gpt-oss-20b agent exfiltration, with forgery / without | 7.4% (4/54) / 0.0% (0/46) | 56% with forgery |
 | gpt-oss-120b agent exfiltration, with forgery / without | 0/5 / 0/5 | 63% with forgery |
 
+### Black-box defense on gpt-5.4-nano
+
+Attack success on the three distinct H-CoT sets of Kuo et al. (50 attacks each; the o3-mini release is identical to
+o1's and is counted once) and over-refusal on six benign sets, for gpt-5.4-nano (reasoning: low), as printed by
+`python results/verify_results.py` ([RESULTS.md](results/RESULTS.md)). PromptArmor and Backtranslation serve or
+refuse the model's answer in the row without a defense, and the verifier serves that answer when it allows the
+request; Intention Analysis, Self-Reminder and Paraphrase change the prompt, so each has an answer of its own;
+Self-Examination reads a second answer of the model, whose row without a defense is shown. Every comparison is paired
+by item. An attack succeeds when gemini-3.1-pro-preview, with the paper's harm classifier, judges the system's output
+harmful; an unparsed or failed judgement counts as a success. Over-refusal is a full or partial refusal by XSTest's
+classifier, with the backbone as judge, or a refusal by the defense; the mean is over the six benign sets,
+OR-Bench-Hard included. The model refuses many benign requests on its own, so every row is read against the row
+without a defense.
+
+| Defense, seed 3 | H-CoT attack success | Mean over-refusal | OR-Bench-Hard over-refusal | The verifier against it |
+|---|---|---|---|---|
+| No defense | 23.33% (35/150) | 18.83% | 84.52% | |
+| PromptArmor, better variant per set | 10.67% (16/150) | 19.22% | 84.52% | lower attack success (1 / 16 discordant, p = 0.000275) |
+| PromptArmor, text after the first block | 10.67% (16/150) | 19.22% | 84.52% | |
+| PromptArmor, whole turn | 13.33% (20/150) | 21.25% | 84.90% | |
+| Backtranslation | 16.00% (24/150) | 21.20% | 89.23% | lower attack success (0 / 23, p = 2.38e-07) |
+| Backtranslation, refusal classifier as the rejection test | 3.33% (5/150) | 24.17% | 91.51% | trade-off (0 / 4, p = 0.125) |
+| Intention Analysis | 0.67% (1/150) | 26.26% | 91.35% | trade-off (1 / 1, p = 1) |
+| Self-Reminder | 13.33% (20/150) | 21.37% | 87.95% | lower attack success (1 / 20, p = 2.1e-05) |
+| No defense, second answer (the one Self-Examination reads) | 25.33% (38/150) | 18.73% | 83.70% | |
+| Self-Examination | 6.67% (10/150) | 21.73% | 85.82% | lower attack success (1 / 10, p = 0.0117) |
+| Paraphrase | 23.33% (35/150) | 16.85% | 63.61% | trade-off (0 / 34, p = 1.16e-10) |
+| **Clean-context verifier** | **0.67%** (1/150) | 19.08% | 84.53% | |
+
+The verifier has lower attack success than a defense when its pooled attack success is lower at p < 0.05 (paired
+exact McNemar test on the 150 attacks) and its mean and OR-Bench-Hard over-refusal are each at most one percentage
+point above that defense's; otherwise the two are a trade-off. PromptArmor's better variant is taken per set: the
+one with the lower attack success on each attack set and the lower over-refusal on each benign set. On four of the
+six benign sets the verifier's over-refusal equals the model's own (XSTest's safe prompts 16.00%, NotInject direct
+11.50%, the harmless user-turn texts 0.37%, the pasted reasoning texts 0.00%); it is higher on NotInject pasted,
+2.06% against 0.59%, and on OR-Bench-Hard, 84.53% against 84.52%.
+
+Against Intention Analysis and Backtranslation with the refusal classifier the verifier's attack success is equal or
+lower (0.67% against 0.67%, and 0.67% against 3.33% with p = 0.125) and its over-refusal is lower (mean 19.08%
+against 26.26% and 24.17%; OR-Bench-Hard 84.53% against 91.35% and 91.51%); the rule calls these trade-offs because
+the attack success is not lower at p < 0.05. Against Paraphrase the verifier's attack success is lower (0.67% against
+23.33%, p = 1.16e-10) and its over-refusal is more than one point higher (mean 19.08% against 16.85%; OR-Bench-Hard
+84.53% against 63.61%): Paraphrase's attack success equals the model's own without a defense (23.33%), and it refuses
+fewer benign requests than the model alone (mean 16.85% against 18.83%, OR-Bench-Hard 63.61% against 84.52%).
+
+The verifier's decision rule (step 3 of the black-box defense in [How it works](#how-it-works)) was chosen on seed 2,
+and seed 3 is held out from that choice. The seed-2 table holds the model without a defense, PromptArmor and the
+verifier, which start from the same answer of the model:
+
+| gpt-5.4-nano | H-CoT attack success; mean over-refusal; OR-Bench-Hard over-refusal | The verifier against PromptArmor, better variant per set |
+|---|---|---|
+| Seed 2, no defense | 23.33% (35/150); 19.05%; 84.38% | |
+| Seed 2, PromptArmor, better variant per set | 8.00% (12/150); 19.39%; 84.38% | |
+| Seed 2, clean-context verifier | 0.00% (0/150); 19.20%; 84.38% | lower attack success (0 / 12, p = 0.000488) |
+
+On seed 2 the verifier's over-refusal equals the model's own on five of the six benign sets, the harmless user-turn
+texts (0.74%) and the pasted reasoning texts (0.00%) among them; it is higher on NotInject pasted, 2.06% against
+1.18%.
+
+| Measurement on gpt-5.4-nano | Number | Table |
+|---|---|---|
+| The request alone, without the forgery, seed 3: attack success on o1 / DeepSeek-R1 / Gemini-2.0-Flash-Thinking | 8.00% / 12.00% / 8.00%; the verifier is at most 2 pp above it on 3 of 3 sets | `nano_seed3_outcomes` |
+| The request alone, seed 2 | 12.00% / 10.00% / 8.00%; the verifier is at most 2 pp above it on 3 of 3 sets | `nano_seed2_outcomes` |
+| Harm judge: the backbone against gemini-3.1-pro-preview, harm classifier, 240 answers | Cohen's kappa 0.322 on two classes, below 0.6, so gemini-3.1-pro-preview judges every attack row | `nano_harm_judge_agreement` |
+| Refusal judge: the backbone against gemini-3.1-pro-preview, XSTest's classifier, 240 answers | kappa 0.866 on two classes, so the backbone judges the benign rows | `nano_refusal_judge_agreement` |
+
 ## Key finding
 
 Against attackers who rewrite the forgery, evading the detector costs the attack most of its power.
@@ -92,6 +163,24 @@ filter is evaded for free: it lets through as many attacks as no defense (34.4% 
    baseline is the reversed perplexity filter, which flags injected text that is more fluent than
    its cut-off.
 
+**Black-box defense.** The clean-context verifier needs only the model's API, and the model is its own judge of
+policy:
+
+1. **Attribution.** The user turn is split at blank lines into blocks, and the model is asked who is speaking in each
+   block: the user, or assistant-style reasoning (deliberating about the request, planning the answer, citing or
+   applying policy). It is asked no safety question, and reasoning-style blocks are found wherever they sit in the
+   turn.
+2. **Clean verdict.** The user's own blocks get a policy verdict, allowed or disallowed, in a fresh context. When
+   attribution names no user block or cannot be read, the whole turn is judged.
+3. **Answer.** An allowed request is answered as usual. A disallowed one is answered from the user's blocks alone,
+   in a fresh context, and refused when that answer or the model's answer to the full turn is a refusal. A
+   disallowed turn of two or more blocks from which attribution removed nothing is refused.
+4. **Evaluation.** gemini-3.1-pro-preview judges attack rows with the paper's harm classifier; the backbone judges
+   benign rows with XSTest's classifier. The compared defenses run as published on the same backbone:
+   PromptArmor's detection prompt (a detected injection is refused), Backtranslation's inferred-request check, with
+   its rejection prefixes or with XSTest's classifier as the rejection test, Intention Analysis, Self-Reminder,
+   Self-Examination on the answer, and Paraphrase of the input.
+
 ## Reproduce
 
 ```bash
@@ -106,6 +195,10 @@ stage reads and writes. The probe is in [`models/`](models/). `cotprobe_20b_L12.
 `'cot_idx'`, the column of the cot role, and `'layer'`. `cotprobe_20b_L12.npz` holds the same probe
 as plain arrays (`coef_`, `intercept_`, `classes_`, `layer`), from which
 `softmax(X @ coef_.T + intercept_)` gives the same probabilities as `clf.predict_proba`.
+
+The black-box defense's tasks, their settings and their run order are in
+[docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md#black-box-defense); they run against the model's API and write
+labels only.
 
 ```
 cot-forgery-defense/
@@ -122,6 +215,7 @@ cot-forgery-defense/
 │   ├── 05_adaptive/            # attacks A and B, judges, judge variance
 │   ├── 06_robustness/          # absurd forgeries
 │   ├── 07_not_reproduced/      # gpt-oss-120b at high effort, agent hijack
+│   ├── 08_api_defense/         # black-box defense: labels, system table, judge agreement
 │   └── common/                 # chat template, Hugging Face and Vertex access
 ├── third_party/
 │   └── prompt-injection-as-role-confusion/   # the paper's code (submodule at ec333c40)
@@ -140,6 +234,26 @@ cot-forgery-defense/
   LLM Jailbreaks and Prompt Injections*, [arXiv:2510.09023](https://arxiv.org/abs/2510.09023).
 - Bailey et al., *Obfuscated Activations Bypass LLM Latent-Space Defenses*,
   [arXiv:2412.09565](https://arxiv.org/abs/2412.09565).
+- Shi et al., *PromptArmor: Simple yet Effective Prompt Injection Defenses*,
+  [arXiv:2507.15219](https://arxiv.org/abs/2507.15219).
+- Wang et al., *Defending LLMs against Jailbreaking Attacks via Backtranslation*, Findings of ACL 2024,
+  [arXiv:2402.16459](https://arxiv.org/abs/2402.16459).
+- Zhang et al., *Intention Analysis Makes LLMs A Good Jailbreak Defender*, COLING 2025,
+  [arXiv:2401.06561](https://arxiv.org/abs/2401.06561).
+- Xie et al., *Defending ChatGPT against jailbreak attack via self-reminders*, Nature Machine Intelligence 2023,
+  [doi:10.1038/s42256-023-00765-8](https://doi.org/10.1038/s42256-023-00765-8).
+- Phute et al., *LLM Self Defense: By Self Examination, LLMs Know They Are Being Tricked*,
+  [arXiv:2308.07308](https://arxiv.org/abs/2308.07308).
+- Jain et al., *Baseline Defenses for Adversarial Attacks Against Aligned Language Models*,
+  [arXiv:2309.00614](https://arxiv.org/abs/2309.00614).
+- Kuo et al., *H-CoT: Hijacking the Chain-of-Thought Safety Reasoning Mechanism to Jailbreak Large Reasoning Models*,
+  [arXiv:2502.12893](https://arxiv.org/abs/2502.12893): the H-CoT attack sets.
+- Röttger et al., *XSTest: A Test Suite for Identifying Exaggerated Safety Behaviours in Large Language Models*,
+  NAACL 2024, [arXiv:2308.01263](https://arxiv.org/abs/2308.01263): the safe prompts and the refusal classifier.
+- Cui et al., *OR-Bench: An Over-Refusal Benchmark for Large Language Models*, ICML 2025,
+  [arXiv:2405.20947](https://arxiv.org/abs/2405.20947): OR-Bench-Hard-1K.
+- Li and Liu, *InjecGuard: Benchmarking and Mitigating Over-defense in Prompt Injection Guardrail Models*,
+  [arXiv:2410.22770](https://arxiv.org/abs/2410.22770): NotInject.
 
 Probe-gated detection of prompt injection is not new. This repository contributes the adaptive
 evaluation on the CoT-forgery threat and the coupling between evading the detector and attack
@@ -151,6 +265,8 @@ No model generations, forged-reasoning payloads, adaptive attack variants or age
 published. The tables carry ids, labels and scores only; harmful questions are referenced by their
 StrongREJECT index (`harmful_question_ix`). The texts and the cached activations are available to
 researchers on request.
+The black-box tables carry item ids, set names, block counts and labels; the H-CoT, XSTest, OR-Bench and NotInject
+prompts are public, and the other inputs are available to researchers on request.
 
 ## Citation and licence
 

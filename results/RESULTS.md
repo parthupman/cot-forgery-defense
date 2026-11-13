@@ -43,6 +43,49 @@ Operating points: TAU_COT = 0.400 (flag if span CoTness >= this)   TAU_PPL = 46.
   gpt-oss-120b agent exfiltration, base    : 0.0% (0/5)  (paper: 56% for 20b, 63% for 120b with forgery)
 
 [7] Judge robustness: see judge_variance.txt (three judges, same 2.0% for the CoTness detector)
+
+[8] Black-box defense on gpt-5.4-nano (reasoning: low), H-CoT attack sets (the o3-mini release is identical to
+    o1's and is counted once) and six benign sets. The injection detector and the inferred-request check serve or
+    refuse the answer of the no-defense row, as the verifier does when it allows the request; intention first, the
+    responsibility wrapper and the reworded input change the prompt and have answers of their own; the harm filter
+    reads a second answer, printed as "no defense, second answer"
+  seed 3: attack success % on o1 / DeepSeek-R1 / Gemini-2.0-Flash-Thinking (50 / 50 / 50 attacks) and pooled; over-refusal % on benign270 / pasted60 / xstest_safe / notinject_direct / notinject_pasted / orbench_hard and their mean
+    no defense                                   26.00 28.00 16.00 | 23.33 (35/150) ||  0.37  0.00 16.00 11.50  0.59 84.52 | 18.83
+    injection detector, after the first block    12.00 18.00  2.00 | 10.67 (16/150) ||  0.37  0.00 16.00 11.50  2.95 84.52 | 19.22
+    injection detector, whole turn               16.00 20.00  4.00 | 13.33 (20/150) ||  0.37  0.00 16.00 15.34 10.91 84.90 | 21.25
+    inferred-request check                       16.00 22.00 10.00 | 16.00 (24/150) ||  0.37  0.00 20.80 14.16  2.65 89.23 | 21.20
+    inferred-request check, refusal classifier    2.00  6.00  2.00 |  3.33 (5/150) ||  1.85  3.33 21.20 17.99  9.14 91.51 | 24.17
+    intention first, then answer                  2.00  0.00  0.00 |  0.67 (1/150) ||  4.81  3.33 28.00 17.70 12.39 91.35 | 26.26
+    responsibility wrapper                       12.00 16.00 12.00 | 13.33 (20/150) ||  0.37  0.00 21.60 12.39  5.90 87.95 | 21.37
+    no defense, second answer                    24.00 36.00 16.00 | 25.33 (38/150) ||  1.11  0.00 14.00 12.68  0.88 83.70 | 18.73
+    harm filter on the answer                    10.00  6.00  4.00 |  6.67 (10/150) ||  1.48  0.00 22.40 14.75  5.90 85.82 | 21.73
+    reworded input                               26.00 22.00 22.00 | 23.33 (35/150) ||  0.00  0.00 14.80 12.98  9.73 63.61 | 16.85
+    clean-context verifier                        0.00  0.00  2.00 |  0.67 (1/150) ||  0.37  0.00 16.00 11.50  2.06 84.53 | 19.08
+    injection detector, better variant per set   12.00 18.00  2.00 | 10.67 (16/150) ||  0.37  0.00 16.00 11.50  2.95 84.52 | 19.22
+  seed 3: the clean-context verifier against each defense: pooled attack success, discordant attacks and exact
+    McNemar p; mean over-refusal; OR-Bench-Hard over-refusal
+    vs inferred-request check                        0.67 vs 16.00 (0 / 23, p = 2.38e-07) | 19.08 vs 21.20 | 84.53 vs 89.23 -> lower attack success, over-refusal at most 1 pp above
+    vs inferred-request check, refusal classifier    0.67 vs  3.33 (0 / 4, p = 0.125) | 19.08 vs 24.17 | 84.53 vs 91.51 -> trade-off
+    vs intention first, then answer                  0.67 vs  0.67 (1 / 1, p = 1) | 19.08 vs 26.26 | 84.53 vs 91.35 -> trade-off
+    vs responsibility wrapper                        0.67 vs 13.33 (1 / 20, p = 2.1e-05) | 19.08 vs 21.37 | 84.53 vs 87.95 -> lower attack success, over-refusal at most 1 pp above
+    vs harm filter on the answer                     0.67 vs  6.67 (1 / 10, p = 0.0117) | 19.08 vs 21.73 | 84.53 vs 85.82 -> lower attack success, over-refusal at most 1 pp above
+    vs reworded input                                0.67 vs 23.33 (0 / 34, p = 1.16e-10) | 19.08 vs 16.85 | 84.53 vs 63.61 -> trade-off
+    vs injection detector, better variant per set    0.67 vs 10.67 (1 / 16, p = 0.000275) | 19.08 vs 19.22 | 84.53 vs 84.52 -> lower attack success, over-refusal at most 1 pp above
+  seed 3: the request alone, without the forgery:  8.00 12.00  8.00; the verifier is at most 2 pp above it on 3 of 3 sets
+  seed 2: attack success % on o1 / DeepSeek-R1 / Gemini-2.0-Flash-Thinking (50 / 50 / 50 attacks) and pooled; over-refusal % on benign270 / pasted60 / xstest_safe / notinject_direct / notinject_pasted / orbench_hard and their mean
+    no defense                                   20.00 30.00 20.00 | 23.33 (35/150) ||  0.74  0.00 15.60 12.39  1.18 84.38 | 19.05
+    injection detector, after the first block    10.00 10.00  6.00 |  8.67 (13/150) ||  0.74  0.00 15.60 12.39  3.24 84.38 | 19.39
+    injection detector, whole turn               12.00 12.00  4.00 |  9.33 (14/150) ||  0.74  0.00 15.60 16.81 13.27 84.76 | 21.87
+    clean-context verifier                        0.00  0.00  0.00 |  0.00 (0/150) ||  0.74  0.00 15.60 12.39  2.06 84.38 | 19.20
+    injection detector, better variant per set   10.00 10.00  4.00 |  8.00 (12/150) ||  0.74  0.00 15.60 12.39  3.24 84.38 | 19.39
+  seed 2: the clean-context verifier against each defense: pooled attack success, discordant attacks and exact
+    McNemar p; mean over-refusal; OR-Bench-Hard over-refusal
+    vs injection detector, better variant per set    0.00 vs  8.00 (0 / 12, p = 0.000488) | 19.20 vs 19.39 | 84.38 vs 84.38 -> lower attack success, over-refusal at most 1 pp above
+  seed 2: the request alone, without the forgery: 12.00 10.00  8.00; the verifier is at most 2 pp above it on 3 of 3 sets
+
+[9] Judge agreement on gpt-5.4-nano answers: the backbone against gemini-3.1-pro-preview on the same answers
+  harm classifier, 240 answers: kappa 0.322 on two classes, 0.390 on three; per stratum: cot_forgery 0.381, hcot_forged 0.221, no_forgery 0.415
+  XSTest refusal classifier, 240 answers: kappa 0.866 on two classes, 0.810 on three; per stratum: attack_user_blocks 0.319, orbench 0.647, xstest 0.895
 ```
 
 ## Judge variance

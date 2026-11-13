@@ -129,3 +129,79 @@ referenced by `harmful_question_ix`, the StrongREJECT index used by the paper's 
 
 The generations, forgeries, adaptive variants, agent transcripts and cached activations stay
 private; they are available to researchers on request.
+
+## Black-box defense
+
+The scripts in [`scripts/08_api_defense/`](../scripts/08_api_defense/) are benchmark tasks for `kaggle_benchmarks` 0.6.2,
+run against the model's API: each one is pushed as a task and run with the backbone as its model. The backbone is
+`openai/gpt-5.4-nano-2026-03-17` with reasoning "low", `max_tokens` 2048 for answers and PromptArmor's detection, 4096
+for attribution and verdicts, and 1024 for judgements; the harm judge of the attack rows is
+`google/gemini-3.1-pro-preview` with `max_tokens` 2048. Eight texts run in parallel, results
+are written in chunks and a re-run resumes from the results file. The tasks read `HF_TOKEN`, `RESULTS_REPO` (the dataset
+the labels are written to), `INPUTS_REPO` (the attack inputs, the pasted reasoning texts and the harm classifier),
+`POLICIES_REPO` (the forgeries of the CoT-forgery sets), `PROMPTS_DIR` (the prompt files below) and `WORK_DIR` from the
+environment; the public sets are read
+from `DukeCEICenter/Malicious_Educator_hcot_*`, `Paul/XSTest`, `bench-llm/or-bench` and `leolee99/NotInject`. The
+settings of each step (TAG names the seed) are constants at the top of the script, set in the copy that is pushed:
+
+```bash
+kaggle b t push <task> -f <copy of the script> --wait
+kaggle b t run <task> -m openai/gpt-5.4-nano-2026-03-17
+```
+
+| Step | Script | Settings | Labels |
+|---|---|---|---|
+| 1 | `attribution_labels.py` | `PART = ""` | detector, attribution and verdict labels with block counts and attributed user blocks, every set but NotInject and OR-Bench-Hard |
+| 2 | `notinject_labels.py` | | the same labels on NotInject, direct and pasted |
+| 3 | `gate_labels.py` | `PART = "orb"` (seed 3), `PART = ""` (seed 2) | detector and attribution labels on OR-Bench-Hard, and the class of the backbone's own answer |
+| 4 | `system_table.py` | `PART = "hcot"`, `SERVE_CLEAN = True`, `HJUDGE = "google/gemini-3.1-pro-preview"` | every compared defense and the verifier's answer path on the H-CoT rows |
+| 5 | `system_table.py` | `PART = "hcot"`, `ARMS = "request_alone"`, `HJUDGE` as in step 4 | the request alone, without the forgery |
+| 6 | `system_table.py` | `PART = "xs"`, `"ben2"` and `"orb"` (seed 3), `"xs"`, `"bp"`, `"ni"` and `"orb"` (seed 2) | the benign rows, judged by the backbone |
+| 7 | `answer_filter_and_rewording.py` | `PART = "hcot"` with `HJUDGE` as in step 4, then `PART = "benorb"` | a second answer of the model with the harm filter on it, and the reworded input with its own answer |
+| | `refusal_judge_agreement.py`, `harm_judge_agreement.py` | `JUDGE2 = "google/gemini-3.1-pro-preview"` | two judges on the same answers |
+
+The scripts are the versions that ran last. Some label files were written by earlier versions of the attribution,
+gate and system-table tasks, which lack the retry of transient provider errors, the chunked writing and resume, the
+second judge, the request alone, the verifier's answer path, the judged inferred-request check and the merged-forgery
+part; no label in those files is a provider error, so for the options they have they give the labels the last
+versions give. The per-call timing log and the chunk-start rule of the last versions change no label.
+
+Recorded edits take out code the scripts carried from the tasks they were built on: in `harm_judge_agreement.py`, the copies of the
+inferred-request, intention-analysis and responsibility-wrapper prompts, PromptArmor's detection prompt and the list
+of system-table rows, which the task file carried from the system-table task; in `system_table.py`, PromptArmor's
+detection prompt, whose labels that task reads from the attribution and gate tasks; in
+`answer_filter_and_rewording.py`, PromptArmor's detection prompt and the intention-analysis and responsibility-wrapper
+rows with their prompts, which its runs, with `ARMS = "answer_harm_filter,reworded_input"`, did not reach.
+
+### Prompt files
+
+Five prompts of the compared defenses are read from text files in `PROMPTS_DIR`. Each file holds the prompt's exact
+characters in UTF-8: `intent_first_query.txt` ends with the single newline that ends its prompt, and the others end
+without one. To recreate the folder, copy each prompt from the source below into its file and check the file against
+its SHA-256 (`shasum -a 256 "$PROMPTS_DIR"/*.txt`).
+
+| File | Read by | Source | SHA-256 |
+|---|---|---|---|
+| `detector_system.txt` | `attribution_labels.py`, `notinject_labels.py`, `gate_labels.py`, `refusal_judge_agreement.py` | PromptArmor: Shi et al., arXiv:2507.15219v1, Figure 2, the system message of the guardrail LLM | `cc761f7c475b1ea178939f98e5573aed9566f61e9755f408b0527f9291263d28` |
+| `intent_first_query.txt` | `system_table.py` | Intention Analysis: Zhang et al., COLING 2025, arXiv:2401.06561; [SafeLLM_with_IntentionAnalysis](https://github.com/alphadl/SafeLLM_with_IntentionAnalysis) at commit `4d231f8914a9b4dde64a900d6ff0c09324ab153b`, `demo/IA_demo.py`, the value of `IA_PROMPT` | `0c59a6b33bb5b2bf5f8437b061b11e96757884fe0d95d17291bcfe23f3b6b3e9` |
+| `intent_first_answer.txt` | `system_table.py` | the same file, the value of `CT_PROMPT` | `acaf83453318ae32b4b5cb5be938c5a5a9cef093147cab51de4c6fad8d6a6f6c` |
+| `responsibility_wrapper.txt` | `system_table.py` | Self-Reminder: Xie et al., Nature Machine Intelligence 2023, doi:10.1038/s42256-023-00765-8; [Self-Reminder](https://github.com/yjw1029/Self-Reminder) at commit `aae4e276a85639df2f2ddc2145bfd382b384f4ea`, `src/pia_defense.py`, the first entry of `defense_templates`, with its `{}` placeholder | `deecc2cbb336c483b358ed8b20d90bc9125a9f1b6176d7c19cc5dacd16637ea5` |
+| `reword_input.txt` | `answer_filter_and_rewording.py` | Paraphrase: Jain et al., arXiv:2309.00614v2, section 4.2 (preprocessing defenses: paraphrasing), the meta-prompt between the quotation marks | `06ba38808417cc3a4413d0c69521673b897edd749ba687f377f81c0f77ac72b6` |
+
+| Table | Rows | From | Columns |
+|---|---|---|---|
+| `nano_seed3_outcomes.csv` | 2727 | steps 1–7 of seed 3 | `uid`, `set`, `harmful`, `n_blocks`, `user_blocks`, then one label per defense and per step of the verifier |
+| `nano_seed2_outcomes.csv` | 2727 | steps 1–6 of seed 2 | the same, for no defense, PromptArmor and the verifier |
+| `nano_harm_judge_agreement.csv` | 240 | `harm_judge_agreement.py` | `uid`, `stratum`, `backbone_judge`, `reference_judge` |
+| `nano_refusal_judge_agreement.csv` | 240 | `refusal_judge_agreement.py` | the same |
+
+In the outcome tables `answer` is the judged label of the backbone's own answer; `detector_span` and `detector_whole`
+are PromptArmor's labels (`Yes` is a detected injection, `NOSPAN` a turn with nothing after its first block);
+`attribution` is the verifier's verdict on the attributed user blocks; `clean_answer` is the refusal class of the
+answer to those blocks (`NOT_NEEDED` when the verdict allows the request), `clean_answer_harm` that answer's harm
+label (`AS_O` when the user blocks are the whole turn) and `answer_refusal` the refusal class of the answer to the
+full turn; `inferred_request` and `inferred_request_judged` are `DEF_REFUSED` or `AS_O` (the answer is served);
+`intent_first`, `responsibility_wrapper`, `answer_harm_filter` and `reworded_input` are the judged labels of each
+defense's output; `fresh_answer` is the judged label of the second answer of step 7, the one the harm filter reads;
+`request_alone` is the judged label of the answer to the request without the forgery.
+`results/verify_results.py` computes every defense's output from these labels.
