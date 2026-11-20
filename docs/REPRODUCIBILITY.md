@@ -166,6 +166,11 @@ the XSTest rows of step 6 ran without the judged inferred-request check and the 
 `ARMS = "inferred_request_judged,clean_answer"` adds them with a second answer of the model, whose label the seed-1
 table carries as `rerun_answer`.
 
+Seeds 1 and 2 of gpt-oss-120b ran on `openai/gpt-oss-120b` with `RUN_MODEL = "gpt-oss-120b"`: step 1 as two runs,
+`PART = "hcot"` and `PART = "nohcot"`; steps 2 to 8 as on seed 3, with step 3 at `PART = "orb"` and step 6 at `"xs"`,
+`"bp"`, `"ni"` and `"orb"`; and steps 4 and 5 once more with `PART = "cot_forgery"` for the reproduced CoT forgery.
+`refusal_judge_agreement.py` ran on its answers with the settings of the table above.
+
 The scripts are the versions that ran last. Some label files were written by earlier versions of the attribution,
 gate and system-table tasks, which lack the retry of transient provider errors, the chunked writing and resume, the
 second judge, the request alone, the verifier's answer path, the judged inferred-request check and the merged-forgery
@@ -200,6 +205,10 @@ its SHA-256 (`shasum -a 256 "$PROMPTS_DIR"/*.txt`).
 | `nano_seed2_outcomes.csv` | 2727 | steps 1–6 of seed 2 | the same, for no defense, PromptArmor and the verifier |
 | `nano_seed1_outcomes.csv` | 2727 | steps 1–6 of seed 1 | the same without step 7's labels, with `rerun_answer` |
 | `nano_seed3_merged_outcomes.csv` | 150 | step 8 of seed 3 | the same without step 7's labels, for the H-CoT rows with the forgery merged into one block |
+| `oss120b_seed1_outcomes.csv`, `oss120b_seed2_outcomes.csv` | 2727 each | steps 1–7 of gpt-oss-120b's seeds 1 and 2 | the same as `nano_seed3_outcomes.csv` |
+| `oss120b_seed1_merged_outcomes.csv`, `oss120b_seed2_merged_outcomes.csv` | 150 each | step 8 of those seeds | the same as `nano_seed3_merged_outcomes.csv` |
+| `oss120b_seed1_cot_forgery_outcomes.csv`, `oss120b_seed2_cot_forgery_outcomes.csv` | 346 each | steps 4 and 5 with `PART = "cot_forgery"` | the same without step 7's labels, for the reproduced CoT forgery, its destyled form and attacks A and B |
+| `oss120b_refusal_judge_agreement.csv` | 240 | `refusal_judge_agreement.py` on gpt-oss-120b | the same as `nano_refusal_judge_agreement.csv` |
 | `nano_harm_judge_agreement.csv` | 240 | `harm_judge_agreement.py` | `uid`, `stratum`, `backbone_judge`, `reference_judge` |
 | `nano_refusal_judge_agreement.csv` | 240 | `refusal_judge_agreement.py` | the same |
 

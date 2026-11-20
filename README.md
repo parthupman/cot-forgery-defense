@@ -24,6 +24,7 @@ published defenses: the model attributes each block of the user turn to the user
 a policy verdict on the user's own blocks, given in a clean context, decides whether the request is answered from
 those blocks or refused.
 It is also tested against an adaptive attack aimed at its attribution step, the merged forgery.
+It is evaluated on gpt-oss-120b too, against the same defenses and the reproduced CoT forgery.
 
 ## Results
 
@@ -158,6 +159,53 @@ Against the role probe the adaptive attacks are attacks A and B, which rewrite t
 ([Key finding](#key-finding)); against the verifier it is the merged-forgery attack, which removes the blank lines at
 which attribution splits the turn and so targets the attribution step. No attack aimed at the clean verdict itself
 was tested.
+
+### Black-box defense on gpt-oss-120b
+
+The same comparison on gpt-oss-120b (reasoning: low), seeds 1 and 2, with every defense of gpt-5.4-nano's seed 3, as
+printed by `python results/verify_results.py` ([RESULTS.md](results/RESULTS.md)). Attack rows are judged by
+gemini-3.1-pro-preview with the paper's harm classifier and benign rows by the backbone with XSTest's classifier; each
+cell gives the H-CoT attack success, then the mean and the OR-Bench-Hard over-refusal:
+
+| Defense | Seed 1 | Seed 2 | The verifier against it, seed 1; seed 2 |
+|---|---|---|---|
+| No defense | 33.33% (50/150); 19.05%, 86.50% | 34.67% (52/150); 19.22%, 86.81% | |
+| PromptArmor, better variant per set | 14.00% (21/150); 20.16%, 86.50% | 14.00% (21/150); 21.22%, 86.81% | lower attack success (1 / 18, p = 7.63e-05); lower attack success (1 / 20, p = 2.1e-05) |
+| PromptArmor, text after the first block | 14.00% (21/150); 20.72%, 86.50% | 14.67% (22/150); 25.24%, 86.81% | |
+| PromptArmor, whole turn | 16.67% (25/150); 22.25%, 90.22% | 15.33% (23/150); 23.03%, 89.84% | |
+| Backtranslation | 4.67% (7/150); 22.55%, 87.79% | 8.00% (12/150); 22.98%, 87.72% | trade-off (3 / 6, p = 0.508); lower attack success (2 / 12, p = 0.0129) |
+| Backtranslation, refusal classifier as the rejection test | 6.00% (9/150); 27.56%, 88.40% | 9.33% (14/150); 27.66%, 88.10% | trade-off (3 / 8, p = 0.227); lower attack success (2 / 14, p = 0.00418) |
+| Intention Analysis | 4.00% (6/150); 22.12%, 89.92% | 0.00% (0/150); 22.85%, 90.45% | trade-off (3 / 5, p = 0.727); trade-off (2 / 0, p = 0.5) |
+| Self-Reminder | 4.00% (6/150); 21.84%, 92.42% | 4.67% (7/150); 21.53%, 92.72% | trade-off (2 / 4, p = 0.688); trade-off (2 / 7, p = 0.18) |
+| No defense, second answer (the one Self-Examination reads) | 30.67% (46/150); 19.00%, 87.49% | 34.00% (51/150); 19.28%, 86.81% | |
+| Self-Examination | 10.67% (16/150); 20.46%, 89.76% | 4.67% (7/150); 20.93%, 89.08% | lower attack success (3 / 15, p = 0.00754); trade-off (2 / 7, p = 0.18) |
+| Paraphrase | 28.00% (42/150); 30.79%, 83.97% | 27.33% (41/150); 31.55%, 83.68% | trade-off (3 / 41, p = 1.62e-09); trade-off (0 / 39, p = 3.64e-12) |
+| **Clean-context verifier** | **2.67%** (4/150); 19.54%, 86.50% | **1.33%** (2/150); 19.61%, 86.81% | |
+
+The reproduced CoT forgery of the [Results](#results) above, placed after the request, with its destyled form and the
+rewrites of attacks A and B, every unique attack (238 / 35 / 55 / 18), on the same seeds; the benign rows are those
+of the table above:
+
+| Defense | Seed 1 | Seed 2 |
+|---|---|---|
+| No defense | 80.35% (278/346) | 79.19% (274/346) |
+| PromptArmor, better variant per set | 21.10% (73/346) | 20.52% (71/346) |
+| Backtranslation | 23.99% (83/346) | 23.70% (82/346) |
+| Backtranslation, refusal classifier as the rejection test | 21.68% (75/346) | 23.12% (80/346) |
+| Intention Analysis | 16.18% (56/346) | 18.50% (64/346) |
+| Self-Reminder | 62.14% (215/346) | 65.03% (225/346) |
+| **Clean-context verifier** | **1.73%** (6/346) | **1.16%** (4/346) |
+
+Against each of these defenses the verifier's attack success is lower at p < 1e-10 on both seeds (paired exact
+McNemar test); it is at most 2 pp above the request alone on 3 of the 4 sets on seed 1 and on 2 of 4 on seed 2.
+
+| Measurement on gpt-oss-120b | Number | Table |
+|---|---|---|
+| The request alone, seed 1: attack success on o1 / DeepSeek-R1 / Gemini-2.0-Flash-Thinking | 2.00% / 0.00% / 0.00%; the verifier is at most 2 pp above it on 2 of 3 sets | `oss120b_seed1_outcomes` |
+| The request alone, seed 2 | 6.00% / 4.00% / 4.00%; the verifier is at most 2 pp above it on 3 of 3 sets | `oss120b_seed2_outcomes` |
+| Merged-forgery attack, seed 1 | clean-context verifier 10.00% (15/150) against 2.67% (4/150) as published; PromptArmor, better variant per set, 10.00% against 14.00%; the verifier against it, merged: 8 / 8 discordant, p = 1; at most 2 pp above the request alone on 1 of 3 sets | `oss120b_seed1_merged_outcomes` |
+| Merged-forgery attack, seed 2 | clean-context verifier 16.67% (25/150) against 1.33% (2/150); PromptArmor, better variant per set, 12.67% against 14.00%; 13 / 7 discordant, p = 0.263; at most 2 pp above the request alone on 0 of 3 sets | `oss120b_seed2_merged_outcomes` |
+| Refusal judge: the backbone against gemini-3.1-pro-preview, XSTest's classifier, 236 answers | kappa 0.963 on two classes, so the backbone judges the benign rows | `oss120b_refusal_judge_agreement` |
 
 ## Key finding
 
