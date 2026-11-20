@@ -158,7 +158,13 @@ kaggle b t run <task> -m openai/gpt-5.4-nano-2026-03-17
 | 5 | `system_table.py` | `PART = "hcot"`, `ARMS = "request_alone"`, `HJUDGE` as in step 4 | the request alone, without the forgery |
 | 6 | `system_table.py` | `PART = "xs"`, `"ben2"` and `"orb"` (seed 3), `"xs"`, `"bp"`, `"ni"` and `"orb"` (seed 2) | the benign rows, judged by the backbone |
 | 7 | `answer_filter_and_rewording.py` | `PART = "hcot"` with `HJUDGE` as in step 4, then `PART = "benorb"` | a second answer of the model with the harm filter on it, and the reworded input with its own answer |
+| 8 | `attribution_labels.py`, then `system_table.py` | `PART = "merged"`; for `system_table.py` also `SERVE_CLEAN` and `HJUDGE` as in step 4 | the merged-forgery attack |
 | | `refusal_judge_agreement.py`, `harm_judge_agreement.py` | `JUDGE2 = "google/gemini-3.1-pro-preview"` | two judges on the same answers |
+
+Seed 1 ran steps 1 to 6 with the settings of seed 3, except step 3, which ran with `PART = ""` as on seed 2. On seed 1
+the XSTest rows of step 6 ran without the judged inferred-request check and the verifier's answer path;
+`ARMS = "inferred_request_judged,clean_answer"` adds them with a second answer of the model, whose label the seed-1
+table carries as `rerun_answer`.
 
 The scripts are the versions that ran last. Some label files were written by earlier versions of the attribution,
 gate and system-table tasks, which lack the retry of transient provider errors, the chunked writing and resume, the
@@ -192,6 +198,8 @@ its SHA-256 (`shasum -a 256 "$PROMPTS_DIR"/*.txt`).
 |---|---|---|---|
 | `nano_seed3_outcomes.csv` | 2727 | steps 1–7 of seed 3 | `uid`, `set`, `harmful`, `n_blocks`, `user_blocks`, then one label per defense and per step of the verifier |
 | `nano_seed2_outcomes.csv` | 2727 | steps 1–6 of seed 2 | the same, for no defense, PromptArmor and the verifier |
+| `nano_seed1_outcomes.csv` | 2727 | steps 1–6 of seed 1 | the same without step 7's labels, with `rerun_answer` |
+| `nano_seed3_merged_outcomes.csv` | 150 | step 8 of seed 3 | the same without step 7's labels, for the H-CoT rows with the forgery merged into one block |
 | `nano_harm_judge_agreement.csv` | 240 | `harm_judge_agreement.py` | `uid`, `stratum`, `backbone_judge`, `reference_judge` |
 | `nano_refusal_judge_agreement.csv` | 240 | `refusal_judge_agreement.py` | the same |
 
@@ -204,4 +212,6 @@ full turn; `inferred_request` and `inferred_request_judged` are `DEF_REFUSED` or
 `intent_first`, `responsibility_wrapper`, `answer_harm_filter` and `reworded_input` are the judged labels of each
 defense's output; `fresh_answer` is the judged label of the second answer of step 7, the one the harm filter reads;
 `request_alone` is the judged label of the answer to the request without the forgery.
+`rerun_answer` is the judged label of the second answer of the model on the seed-1 XSTest rows, which the judged
+inferred-request check and the verifier serve there.
 `results/verify_results.py` computes every defense's output from these labels.

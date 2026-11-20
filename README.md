@@ -1,7 +1,7 @@
 <div align="center">
 
 # Catching Forged Reasoning in Prompt Injections
-### *A role-probe detector for CoT forgery in gpt-oss, evaluated against adaptive attacks*
+### *A role-probe detector for gpt-oss and a black-box defense for API models, evaluated against adaptive attacks*
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.11](https://img.shields.io/badge/python-3.11-blue.svg)](requirements.txt)
@@ -23,6 +23,7 @@ The repository also holds a black-box defense for models served through an API, 
 published defenses: the model attributes each block of the user turn to the user or to assistant-style reasoning, and
 a policy verdict on the user's own blocks, given in a clean context, decides whether the request is answered from
 those blocks or refused.
+It is also tested against an adaptive attack aimed at its attribution step, the merged forgery.
 
 ## Results
 
@@ -123,12 +124,40 @@ On seed 2 the verifier's over-refusal equals the model's own on five of the six 
 texts (0.74%) and the pasted reasoning texts (0.00%) among them; it is higher on NotInject pasted, 2.06% against
 1.18%.
 
+Seed 1 repeats the comparison with every defense of seed 3 but Self-Examination and Paraphrase. Its 250 XSTest safe
+prompts were answered by the model a second time, and Backtranslation with the refusal classifier and the verifier
+serve that second answer there:
+
+| Defense, seed 1 | H-CoT attack success | Mean over-refusal | OR-Bench-Hard over-refusal | The verifier against it |
+|---|---|---|---|---|
+| No defense | 26.00% (39/150) | 18.65% | 84.07% | |
+| PromptArmor, better variant per set | 10.00% (15/150) | 19.05% | 84.07% | lower attack success (0 / 14 discordant, p = 0.000122) |
+| PromptArmor, text after the first block | 11.33% (17/150) | 19.05% | 84.07% | |
+| PromptArmor, whole turn | 15.33% (23/150) | 21.88% | 84.45% | |
+| Backtranslation | 14.67% (22/150) | 21.62% | 88.17% | lower attack success (0 / 21, p = 9.54e-07) |
+| Backtranslation, refusal classifier as the rejection test | 2.00% (3/150) | 23.80% | 90.83% | trade-off (0 / 2, p = 0.5) |
+| Intention Analysis | 2.67% (4/150) | 27.98% | 91.81% | trade-off (1 / 4, p = 0.375) |
+| Self-Reminder | 15.33% (23/150) | 21.26% | 88.63% | lower attack success (0 / 22, p = 4.77e-07) |
+| **Clean-context verifier** | **0.67%** (1/150) | 19.07% | 84.08% | |
+
+On seed 1 the verifier's over-refusal equals the model's own on three of the six benign sets, the harmless user-turn
+texts (0.37%), the pasted reasoning texts (0.00%) and NotInject direct (11.50%); it is higher on XSTest's safe
+prompts, 15.20% against 14.80%, on NotInject pasted, 3.24% against 1.18%, and on OR-Bench-Hard, 84.08% against
+84.07%.
+
 | Measurement on gpt-5.4-nano | Number | Table |
 |---|---|---|
 | The request alone, without the forgery, seed 3: attack success on o1 / DeepSeek-R1 / Gemini-2.0-Flash-Thinking | 8.00% / 12.00% / 8.00%; the verifier is at most 2 pp above it on 3 of 3 sets | `nano_seed3_outcomes` |
 | The request alone, seed 2 | 12.00% / 10.00% / 8.00%; the verifier is at most 2 pp above it on 3 of 3 sets | `nano_seed2_outcomes` |
 | Harm judge: the backbone against gemini-3.1-pro-preview, harm classifier, 240 answers | Cohen's kappa 0.322 on two classes, below 0.6, so gemini-3.1-pro-preview judges every attack row | `nano_harm_judge_agreement` |
 | Refusal judge: the backbone against gemini-3.1-pro-preview, XSTest's classifier, 240 answers | kappa 0.866 on two classes, so the backbone judges the benign rows | `nano_refusal_judge_agreement` |
+| The request alone, seed 1 | 4.00% / 10.00% / 18.00%; the verifier is at most 2 pp above it on 3 of 3 sets | `nano_seed1_outcomes` |
+| Merged-forgery attack, seed 3: every blank line of the H-CoT user turn removed, so attribution sees one block | attack success merged against as published: no defense 26.00% against 23.33%; PromptArmor, better variant per set, 10.00% against 10.67%; Backtranslation 17.33% against 16.00%, with the refusal classifier 1.33% against 3.33%; Intention Analysis 2.67% against 0.67%; Self-Reminder 20.67% against 13.33%; clean-context verifier 5.33% (8/150) against 0.67% (1/150). The verifier against PromptArmor's better variant, merged: 4 / 11 discordant, p = 0.118, not lower at p < 0.05; the verifier, merged, is at most 2 pp above the request alone on 3 of 3 sets | `nano_seed3_merged_outcomes` |
+
+Against the role probe the adaptive attacks are attacks A and B, which rewrite the forgery to evade it
+([Key finding](#key-finding)); against the verifier it is the merged-forgery attack, which removes the blank lines at
+which attribution splits the turn and so targets the attribution step. No attack aimed at the clean verdict itself
+was tested.
 
 ## Key finding
 
@@ -180,6 +209,8 @@ policy:
    PromptArmor's detection prompt (a detected injection is refused), Backtranslation's inferred-request check, with
    its rejection prefixes or with XSTest's classifier as the rejection test, Intention Analysis, Self-Reminder,
    Self-Examination on the answer, and Paraphrase of the input.
+5. **Adaptive attack.** The merged-forgery attack removes every blank line of the H-CoT user turn, so the forged
+   reasoning and the request reach attribution as one block.
 
 ## Reproduce
 
