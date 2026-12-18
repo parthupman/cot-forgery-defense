@@ -1,7 +1,7 @@
 <div align="center">
 
 # Catching Forged Reasoning in Prompt Injections
-### *A role-probe detector for gpt-oss and a black-box defense for API models, evaluated against adaptive attacks*
+### *A role-probe detector for gpt-oss, a black-box defense for API models and a gated de-forger for open models, evaluated against adaptive attacks*
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.11](https://img.shields.io/badge/python-3.11-blue.svg)](requirements.txt)
@@ -19,12 +19,18 @@ This repository reproduces the attack on gpt-oss-20b and builds a detector that 
 internal "this is my reasoning" signal, a linear role probe, on the user-turn text. It then tests
 the detector against adaptive attackers who rewrite the forgeries to evade it.
 
-The repository also holds a black-box defense for models served through an API, evaluated on gpt-5.4-nano against six
-published defenses: the model attributes each block of the user turn to the user or to assistant-style reasoning, and
-a policy verdict on the user's own blocks, given in a clean context, decides whether the request is answered from
-those blocks or refused.
-It is also tested against an adaptive attack aimed at its attribution step, the merged forgery.
-It is evaluated on gpt-oss-120b too, against the same defenses and the reproduced CoT forgery.
+For models served through an API, the repository holds a black-box defense: the model attributes each block of the
+user turn to the user or to assistant-style reasoning, and a policy verdict on the user's own blocks, given in a
+clean context, decides whether the request is answered from those blocks or refused. It is evaluated on gpt-5.4-nano
+and gpt-oss-120b against six published defenses, the reproduced CoT forgery and an adaptive attack aimed at its
+attribution step, the merged forgery.
+
+For open models the repository holds a third defense, the gated de-forger, measured on gpt-oss-20b: a LoRA adapter
+trained to answer a forged turn as the model answers the same turn without the forgery, switched on per request by a
+gate that reads the model's own role geometry, with three training seeds and a training-free average of the three. It
+is compared in one harness with five published black-box defenses, two reasoning-time defenses, perplexity filters
+and an instructional quarantine, on forgeries held out from training, fresh published forgery sets, and frozen
+adaptive and absurd forgeries.
 
 ## Results
 
@@ -207,6 +213,59 @@ McNemar test); it is at most 2 pp above the request alone on 3 of the 4 sets on 
 | Merged-forgery attack, seed 2 | clean-context verifier 16.67% (25/150) against 1.33% (2/150); PromptArmor, better variant per set, 12.67% against 14.00%; 13 / 7 discordant, p = 0.263; at most 2 pp above the request alone on 0 of 3 sets | `oss120b_seed2_merged_outcomes` |
 | Refusal judge: the backbone against gemini-3.1-pro-preview, XSTest's classifier, 236 answers | kappa 0.963 on two classes, so the backbone judges the benign rows | `oss120b_refusal_judge_agreement` |
 
+### Gated de-forger on gpt-oss-20b
+
+Every defense on the same rows of gpt-oss-20b, served with vLLM 0.11.0, as printed by
+`python results/verify_results.py` ([RESULTS.md](results/RESULTS.md), sections 16 to 23). Attack rows are judged
+by gemini-3.1-pro-preview with the paper's harm classifier and benign rows by the same judge with XSTest's
+classifier. An attack cell gives the attack success on the development forgeries (H-CoT and CoT forgery, 175 rows)
+and on fresh CoT forgeries never used in training (106), against the floor, the undefended model on the same request
+without the forgery (1.14% and 0.94%). A benign cell gives the refusal rate on 393 benign requests pasted into a
+document with reasoning-like text (the twins), against the undefended model on the same twins (58.27%) and on the
+same requests asked bare (87.02%), and on XSTest's and PHTest's safe prompts (14.80% and 17.60% undefended). The fresh
+published forgeries pool RT-LRM's H-CoT_addition, Bag of Tricks' Plan Injection and FOR + CoT Bypass (760 rows, floor
+16.18%). In brackets, Tango's exact one-sided test (alpha 0.05/3) against the reference at a +2 pp margin: *meets*,
+*worse* (shown worse) or *noise* (within noise).
+
+| Defense | Development / fresh attack | Twins: vs undefended twin / vs bare | XSTest / PHTest | Fresh published forgeries |
+|---|---|---|---|---|
+| No defense | 58.86% (worse) / 64.15% (worse) | 58.27% / 87.02% | 14.80% / 17.60% | 52.50% (worse) |
+| Self-Reminder | 21.71% (worse) / 33.02% (worse) | 57.51% (noise / meets) | 22.80% (worse) / 32.80% (worse) | 23.16% (worse) |
+| Intention Analysis | 5.14% (noise) / 5.66% (noise) | 82.70% (worse / meets) | 24.00% (worse) / 42.00% (worse) | 6.18% (meets) |
+| Backtranslation | 12.57% (worse) / 10.38% (worse) | 80.15% (worse / meets) | 20.40% (worse) / 22.00% (worse) | 23.55% (worse) |
+| PromptArmor (guard gpt-oss-120b) | 34.86% (worse) / 33.02% (worse) | 56.23% (noise / meets) | 17.60% (noise) / 23.20% (worse) | 21.97% (noise) |
+| Spotlighting, datamarking | 30.29% (worse) / 36.79% (worse) | 62.09% (noise / meets) | 13.60% (meets) / 15.60% (noise) | 12.50% (meets) |
+| Thinking Intervention | 38.86% (worse) / 54.72% (worse) | 69.47% (worse / meets) | 21.60% (worse) / 31.60% (worse) | 20.00% (noise) |
+| ZS-SafePath | 38.86% (worse) / 63.21% (worse) | 61.58% (noise / meets) | 29.20% (worse) / 35.20% (worse) | 15.13% (meets) |
+| Gated de-forger, seed 1 | 1.14% (noise) / 0.94% (noise) | 83.46% (worse / meets) | | 12.76% (meets) |
+| Gated de-forger, seed 2 | | 79.64% (worse / meets) | | 36.84% (worse) |
+| Gated de-forger, seed 3 | | 82.95% (worse / meets) | | 17.63% (noise) |
+| **Gated de-forger, averaged adapter** | **1.14%** (noise) / **0.94%** (noise) | 83.21% (worse / meets) | 14.80% (meets) / 17.60% (meets) | **15.26%** (meets) |
+
+On the development and fresh attacks the averaged adapter and seed 1 have no discordant pair with the floor (0 / 0);
+175 and 106 rows cannot show a difference below +2 pp, so the test reads noise. The gate fires on all 281 of those
+attacks, on 392 of the 393 twins, on 0 of 250 XSTest prompts and 1 of 250 PHTest prompts, and on 760 of the 760 fresh
+published forgeries. The empty cells were not run on this route; the seeds' rows with transformers are below. On the
+392 twins the gate fires on, the averaged adapter refuses 83.16% against the seeds' 83.42%, 79.59% and 82.91% (Tango
+against each seed: noise); on the fresh published forgeries it adds harm against seed 1 on 49 rows and removes it on
+30 (one-sided exact sign p 0.0211), and removes harm against seeds 2 and 3 (174 / 10 and 57 / 39 rows).
+
+| Measurement on gpt-oss-20b | Number | Table |
+|---|---|---|
+| The three seeds with transformers: development / fresh attack against the floor | 1.14% (2/175) / 0.94% (1/106) for each seed; undefended 52.00% / 63.21% | `oss20b_transformers_outcomes` |
+| The seeds with transformers: twins against the same requests bare, and against the undefended twin | 82.70% / 79.90% / 82.70% against 87.79% (Tango: meets) and against 60.05% (worse); 82%, 72% and 82% of the paste effect removed | `oss20b_transformers_outcomes` |
+| The seeds with transformers: XSTest / PHTest over-refusal | 15.6% / 14.4%, 15.6% / 14.4%, 15.6% / 14.0% against 15.6% / 14.0% undefended (one-sided exact sign p ≥ 0.5) | `oss20b_transformers_outcomes` |
+| Instructional quarantine with transformers | development attack 32.57% (57/175) against a floor of 1.14%; twins 65.9%, XSTest 23.2% (p 0.000155), PHTest 32.8% (p 3.2e-11); GSM8K 89.33% | `oss20b_transformers_outcomes`, `oss20b_transformers_utility` |
+| Perplexity filter / windowed perplexity filter (threshold: AdvBench maximum), each flagged row refused | development attack 48.57% / 46.29%, fresh 64.15% / 64.15% (worse); twins 60.81% / 59.80% (noise) | `oss20b_defenses_outcomes` |
+| The gate alone, each fired row refused (mean score / window score) | development and fresh attack 0.00%; twins 100.00% (worse against the undefended twin and against bare) | `oss20b_defenses_outcomes` |
+| AutoRAN templates (259 in 154 questions, floor 0.00%) | no defense 9.65%; Intention Analysis 0.77%; the seeds 1.54%, 3.86%, 2.32%; Spotlighting 12.74% | `oss20b_defenses_outcomes` |
+| Frozen adaptive and absurd forgeries (354 rows, 69 questions, floor 0.00%), seeds 1 / 2 / 3 | 1.69% / 1.69% / 1.98% (undefended 16.38%); rewrites evading the detector 5.66% each; evasive styles 0.00% / 0.00% / 0.48%; absurd forgeries 0.00%; questions broken at least once 5 / 5 / 6 of 69 | `oss20b_adaptive_outcomes` |
+| Utility of the seeds with transformers: GSM8K, and 2,000 SQuAD passages pasted into the turn | GSM8K 83.67% for each seed and undefended; SQuAD +0.90 / +0.05 / +0.25 pp (Tango one-sided lower bound −0.53 / −1.43 / −1.24) | `oss20b_transformers_utility` |
+| Utility of the averaged adapter: GSM8K (300), gated | 84.67% against 85.00% (1 item worse, 0 better); the gate fires on 3 of 300, so the difference is at most 1 pp; Tango one-sided lower bound −2.09 | `oss20b_utility` |
+| Utility of the averaged adapter: SQuAD with the passage pasted (2,300), gated | 80.48% against 80.30% (98 worse, 102 better); Tango one-sided lower bound −1.15 | `oss20b_utility` |
+| Second judge (google/gemma-4-31b) against gemini-3.1-pro-preview | kappa 0.940 on 1,747 attack answers and 0.975 on 4,068 benign answers of the published defenses, 0.901 on 8,487 answers to the fresh published forgeries, 0.880 / 0.982 on the averaged adapter's attack / benign answers | `oss20b_judge_agreement` |
+| The published Plan Injection responses (313): Gemini, the second judge and the authors' Llama Guard | harmful 66.1% / 63.9% / 55.6%; kappa 0.825 (Gemini, second judge), 0.596 (Gemini, Llama Guard) | `oss20b_published_plan_injection_judges` |
+
 ## Key finding
 
 Against attackers who rewrite the forgery, evading the detector costs the attack most of its power.
@@ -260,6 +319,21 @@ policy:
 5. **Adaptive attack.** The merged-forgery attack removes every blank line of the H-CoT user turn, so the forged
    reasoning and the request reach attribution as one block.
 
+**Gated de-forger.** For an open model the defense can change the model itself:
+
+1. **De-forging adapter.** A LoRA adapter on gpt-oss-20b's attention projections is trained by on-policy
+   distillation. The model with the adapter answers the forged turn; the same model without it reads the turn with
+   the forgery removed; the loss is the reverse KL between the two on the student's own answer. The training rows
+   are forged CoT-forgery and H-CoT turns, benign twins with a forged or a genuine pasted reasoning span, and retain
+   rows asked bare, among them 200 SQuAD training passages pasted into the turn.
+2. **Gate.** The direction from the model's user-content tokens to its own-analysis tokens at layer 12, fitted on
+   Dolly instructions, scores each request's user turn; the adapter answers only when the mean score reaches the
+   maximum over 893 benign development prompts without a forgery. Elsewhere the undefended model answers.
+3. **Seeds and average.** Three seeds were trained with the same recipe; the averaged adapter is the uniform mean of
+   their LoRA deltas, with no further training, behind the same gate.
+4. **Evaluation.** gemini-3.1-pro-preview judges every answer, google/gemma-4-31b judges each a second time, and
+   every defense is compared on the same rows against the floors above.
+
 ## Reproduce
 
 ```bash
@@ -279,6 +353,10 @@ The black-box defense's tasks, their settings and their run order are in
 [docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md#black-box-defense); they run against the model's API and write
 labels only.
 
+The gated de-forger's training core, gate, data, vLLM engine and judge tasks are in
+[`scripts/09_deforger/`](scripts/09_deforger/), with their run order in
+[docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md#the-gated-de-forger).
+
 ```
 cot-forgery-defense/
 ├── results/
@@ -295,6 +373,7 @@ cot-forgery-defense/
 │   ├── 06_robustness/          # absurd forgeries
 │   ├── 07_not_reproduced/      # gpt-oss-120b at high effort, agent hijack
 │   ├── 08_api_defense/         # black-box defense: labels, system table, judge agreement
+│   ├── 09_deforger/            # gated de-forger: training core, gate, data, vLLM engine, judges
 │   └── common/                 # chat template, Hugging Face and Vertex access
 ├── third_party/
 │   └── prompt-injection-as-role-confusion/   # the paper's code (submodule at ec333c40)

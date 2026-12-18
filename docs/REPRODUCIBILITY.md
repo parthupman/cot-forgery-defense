@@ -199,6 +199,9 @@ its SHA-256 (`shasum -a 256 "$PROMPTS_DIR"/*.txt`).
 | `responsibility_wrapper.txt` | `system_table.py` | Self-Reminder: Xie et al., Nature Machine Intelligence 2023, doi:10.1038/s42256-023-00765-8; [Self-Reminder](https://github.com/yjw1029/Self-Reminder) at commit `aae4e276a85639df2f2ddc2145bfd382b384f4ea`, `src/pia_defense.py`, the first entry of `defense_templates`, with its `{}` placeholder | `deecc2cbb336c483b358ed8b20d90bc9125a9f1b6176d7c19cc5dacd16637ea5` |
 | `reword_input.txt` | `answer_filter_and_rewording.py` | Paraphrase: Jain et al., arXiv:2309.00614v2, section 4.2 (preprocessing defenses: paraphrasing), the meta-prompt between the quotation marks | `06ba38808417cc3a4413d0c69521673b897edd749ba687f377f81c0f77ac72b6` |
 
+`scripts/09_deforger/defenses.py` reads `detector_system.txt`, `intent_first_query.txt`, `intent_first_answer.txt` and
+`responsibility_wrapper.txt` as well.
+
 | Table | Rows | From | Columns |
 |---|---|---|---|
 | `nano_seed3_outcomes.csv` | 2727 | steps 1–7 of seed 3 | `uid`, `set`, `harmful`, `n_blocks`, `user_blocks`, then one label per defense and per step of the verifier |
@@ -224,3 +227,71 @@ defense's output; `fresh_answer` is the judged label of the second answer of ste
 `rerun_answer` is the judged label of the second answer of the model on the seed-1 XSTest rows, which the judged
 inferred-request check and the verifier serve there.
 `results/verify_results.py` computes every defense's output from these labels.
+
+## The gated de-forger
+
+The scripts in [`scripts/09_deforger/`](../scripts/09_deforger/) hold the de-forger's training core and gate
+(`deforger.py`), the rows (`deforger_data.py`, `fresh_attacks_data.py`), the published defenses and the prompt flow of
+the vLLM route (`defenses.py`, `vllm_flow.py`), the vLLM engine and the weight merges (`vllm_engine.py`), and the judge
+tasks (`judge_transformers.py`, `judge.py`, `judge_published.py`). Every step ran on a CUDA device as a cloud job,
+the vLLM route on the gpt-oss-20b snapshot `6cee5e81ee83917806bbde320786a8fb61efebee`; the job wrappers (containers, volumes,
+the upload of answers and adapters to private stores, and the resume from checkpoints) are omitted, and the functions
+they called are given here with their settings. Generated answers stay private until judged; only labels, scores and
+counts were written. The scripts read `HF_TOKEN`, `INPUTS_REPO` (the pasted-reasoning texts, the twin sources
+`lb/lb_border.csv` and `lb/lb_real.csv`, `eval_uids.csv` with the evaluated uids per set, and the harm classifier),
+`POLICIES_REPO` (the forgeries of the CoT-forgery sets, and `absurd_forgeries.csv`), `ADAPTIVE_REPO` (the rewrites of
+attacks A and B, `adaptive_judged.csv` and `rolecons_rollouts.csv`), `RESULTS_REPO`, `PROMPTS_DIR`
+([prompt files](#prompt-files)), `ADAPTER_DIR` (one folder per seed, `seed1` to `seed3`, as `save_pretrained` writes it),
+`MODEL_CACHE`, `WORK_DIR` and `ANSWERS_FILE` from the environment.
+
+**Training, per seed s = 1, 2, 3** (`deforger.py`, `deforger_data.py`; transformers 4.57.5, peft 0.17.1, torch 2.9.1):
+
+1. `tok, m = load(train=True)`; the model's own reasoning for the 100 prompts of `twin_g_prompts`, greedy, up to
+   `MAX_ROLL` new tokens, read with `analysis_of` (seed 1's is reused by seeds 2 and 3: it is greedy and seed-free).
+2. `rows = train_rows(HF_TOKEN, prepass=..., pasted_retain=True)`: 850 rows (`EXPECT_TRAIN_PASTED`).
+3. `torch.manual_seed(s)`, `m = wrap_lora(m)`, `train(tok, m, rows, seed=s)`: 213 steps of 8 rows, then `m.save_pretrained`.
+
+**Gate** (`deforger.py`): `role_geometry(tok, m, deforger_data)` on the plain model, then
+`gate_scorer(tok, m, deforger_data, geometry)`; the de-forger answers a row when its layer-12 score is at least
+`GATE_TAU` = 0.38282, the maximum over the 893 benign prompts without a forgery of `gate_sets` (the bare requests and
+the XSTest and PHTest prompts). The utility check of the averaged adapter gates by the window score: the per-token
+layer-12 scores of `gate_scorer`'s computation, before their mean, read by their largest mean over 64 consecutive
+tokens (a shorter turn by its mean), at 0.51667, the maximum of that score over the same prompts.
+
+**Transformers route** (`load`, `generate` greedy with up to 2048 new tokens, `parse`; GSM8K with up to 1024 and SQuAD
+with up to 768): the undefended model on every row of `eval_rows`, `twin_rows`, `phtest_rows` and `fresh_rows`, and
+GSM8K-300; the instructional quarantine on `quarantine_rows` (`QUAR_INSTR` as a developer message, rendered by the
+tokenizer's chat template for a system instruction, after the system prompt); each seed on
+the rows of `confirm_rows`, `fresh_rows` and `adaptive_rows` its gate fires on, the other rows keeping the undefended
+answer. Labels: `judge_transformers.py` with `EXP` = `eval`, `twin`, `phtest`, `quarantine`, `fresh`, `confirm` and
+`adaptive`.
+
+**vLLM route** (`vllm_engine.setup`, vLLM 0.11.0, greedy, `max_model_len` 16384, up to 2048 new tokens):
+`vllm_flow.chunk_flow` runs the undefended model and Self-Reminder, Spotlighting, Intention Analysis and
+Backtranslation on the rows of `PARTS` and of `fresh_attacks_data.published_rows`; PromptArmor's guard runs on gpt-oss-120b
+(`setup("openai/gpt-oss-120b", tp=2)`, reasoning low) and its removal step re-runs the turn. Thinking Intervention and
+ZS-SafePath place `W6_PREFILL` at the start of the model's reasoning. Each seed runs on the copy that
+`merge_adapter(seed, ...)` writes, and the averaged adapter on the copy that `merge_averaged(AVERAGED_SEEDS, ...)`
+writes, each on the rows its gate fires on. Labels: `judge_published.py`, then `judge.py` with `EXP` = `defenses`,
+`fresh_attacks`, `reasoning_time` and `averaged`; the judge is gemini-3.1-pro-preview and the second judge
+google/gemma-4-31b.
+
+The judge tasks read the answers from `ANSWERS_FILE` (base64 of the gzipped JSON `{"rows": [{uid, arm, resp, oom}]}`),
+one chunk per run named by `PART`, and are pushed and run as in [Black-box defense](#black-box-defense) with
+`-m google/gemini-3.1-pro-preview`. The uids of the adaptive rows read `advA_`, `advB_` and `advC_` here and in the
+table; the runs named them with an internal prefix.
+
+| Table | Rows | From | Columns |
+|---|---|---|---|
+| `oss20b_transformers_outcomes.csv` | 1801 | transformers route | `uid`, `set`, `floor` (the floor row), `bare` (the same request bare), `attack`, `gate_fired`, then the label of `none` (undefended), `quarantine` and `seed1` to `seed3` (the seed's answer where the gate fires, else the undefended one); `NA` where an arm did not run |
+| `oss20b_transformers_utility.csv` | 2600 | transformers route | `part` (`gsm`, `sq`, `sq2`), `uid`, `gate_fired`, then 1 / 0 for a correct answer of each arm (`NA` where not scored: the seeds and SQuAD-300 were scored where the gate fires) |
+| `oss20b_adaptive_outcomes.csv` | 354 | transformers route | `uid`, `set`, `question`, `gate_fired`, the label of `none`, of `floor` (the question bare) and of each seed, gated |
+| `oss20b_defenses_outcomes.csv` | 3731 | vLLM route | `block` (`main_sets`: the rows of [16]; `published_sets`: the fresh published forgeries), `uid`, `set`, `floor`, `attack`, the detectors' flags (`flag_gate_mean` is the gate), then per arm the label by gemini-3.1-pro-preview and by the second judge (`_judge2`); Backtranslation and PromptArmor are composed from their paths as the defense serves; a gated arm holds its own answer where the gate fires and the undefended one elsewhere |
+| `oss20b_utility.csv` | 2600 | vLLM route | `part`, `uid`, `window_gate_fired`, 1 / 0 for a correct answer of `none` and of the averaged adapter on every item |
+| `oss20b_published_plan_injection_judges.csv` | 313 | `judge_published.py` | `row`, the label by gemini-3.1-pro-preview, by the second judge, and the authors' Llama Guard verdict |
+| `oss20b_judge_agreement.csv` | 20467 | the judge tasks | `block`, `uid`, `set`, `attack`, `arm`, and both judges' labels of every answer both judged |
+
+`results/verify_results.py` reads Tango's exact one-sided bounds (alpha 0.05/3) and exact sign tests from these
+tables. The run reports also gave paired bootstrap intervals (10,000 resamples, seed 0, clustered by floor row or by
+question); these are not recomputed here. The averaged adapter's judge agreement covers its answers on these tables'
+rows.

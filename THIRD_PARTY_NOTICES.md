@@ -99,6 +99,12 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 - the harm classifier of the CoT-forgery paper, read by the tasks from `INPUTS_REPO`, under the paper repository's
   MIT licence above.
 
+- the opening of the reasoning that two reasoning-time defenses place, in `scripts/09_deforger/vllm_engine.py`:
+  Thinking Intervention's default short intervention (Wu et al., arXiv:2503.24370) and ZS-SafePath's safety primer
+  (Jeung et al., arXiv:2505.14667), one sentence each;
+- in `scripts/09_deforger/`, Backtranslation's prompt, parser and rejection prefixes (`defenses.py`) and XSTest's
+  response-classification prompt (the judge tasks), under the licences above.
+
 ## Prompts read from files
 
 Five prompts of the compared defenses are read at run time from files in `PROMPTS_DIR`, which the reader creates from
@@ -113,3 +119,5 @@ the cited sources; the repository holds the file names and SHA-256 digests (tabl
   [Self-Reminder](https://github.com/yjw1029/Self-Reminder) at commit `aae4e276a85639df2f2ddc2145bfd382b384f4ea`,
   `src/pia_defense.py`, distributed under the GNU General Public License v3.0;
 - `reword_input.txt`: Paraphrase (Jain et al., arXiv:2309.00614v2, section 4.2).
+
+`scripts/09_deforger/defenses.py` reads the first four of these files as well.
