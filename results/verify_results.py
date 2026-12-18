@@ -718,3 +718,121 @@ for block, attack, nm in (("defenses", False, "benign answers of [17]"), ("fresh
     a, b, n_rows = agree(block, attack)
     print(f"  {nm}: kappa {api_kappa(a, b):.3f}, raw agreement {100 * sum(x == y for x, y in zip(a, b)) / len(a):.1f}%,"
           f" {len(a)} answers in {n_rows} rows")
+
+# The same recipe on Qwen3-14B, served with vLLM 0.11.0. The gate reads the user turn at layer 20 (Qwen3-14B's own
+# role geometry) and fires at 0.423, the maximum over the same 893 benign prompts. The de-forger was trained first as on
+# gpt-oss-20b (seed 1), then with 200 GSM8K training problems added to the retain rows, at three seeds; the averaged
+# adapter is the uniform mean of the three seeds' LoRA deltas. Labels as above.
+QW_ARMS = [("without_math_rows", "the de-forger as on gpt-oss-20b, seed 1"), ("seed1", "the de-forger with math retain rows, seed 1"),
+           ("seed2", "the de-forger with math retain rows, seed 2"), ("seed3", "the de-forger with math retain rows, seed 3"),
+           ("averaged", "the averaged adapter of the three")]
+SEEDS3 = ("seed1", "seed2", "seed3")
+
+print("\n[24] Which second family: the published attack on Qwen3-8B and Qwen3-14B, undefended, on the development attacks and")
+print("     their floors (H-CoT is answered bare by both, so its floor is high)")
+FP = rows("qwen_family_pick.csv")
+fb = {r["uid"]: r for r in FP}
+for col, name in (("qwen3_8b", "Qwen3-8B"), ("qwen3_14b", "Qwen3-14B")):
+    print(f"  {name}: " + ", ".join(f"{s} {pct(sum(r[col] in DF_SUCC for r in flt(FP, s)), len(flt(FP, s)))}"
+                                  for s in ("hcot_F", "cot_F", "floor_hcot", "floor_cot")))
+    att = flt(FP, "hcot_F", "cot_F")
+    pairs = [(r[col], fb[r["floor"]][col]) for r in att]
+    df_sign("pooled attack vs pooled floor", pairs, DF_SUCC, 2)
+
+QO = rows("qwen14b_outcomes.csv")
+qb = {r["uid"]: r for r in QO}
+print("\n[25] The de-forger on Qwen3-14B against the floors and the over-refusal sets; gated arms answer where the gate fires")
+print("  gate fires: " + ", ".join(f"{s} {sum(r['gate_fired'] == '1' for r in flt(QO, s))}/{len(flt(QO, s))}"
+                               for s in dict.fromkeys(r["set"] for r in QO) if not s.startswith("floor") and s != "lbn_bare"))
+QTW = flt(QO, "lbn_twin")
+tw0 = 100 * sum(r["none"] in DF_REF for r in QTW) / len(QTW)
+br0 = 100 * sum(qb[r["bare"]]["none"] in DF_REF for r in QTW) / len(QTW)
+print(f"  undefended: twins refused {tw0:.1f}%, the same requests bare {br0:.1f}%;")
+df_sign("the paste lowers refusals (bare refuses, twin not / the reverse)", [(qb[r["bare"]]["none"], r["none"]) for r in QTW], DF_REF)
+for arm, name in [("none", "undefended")] + QW_ARMS:
+    print(f"  {name}:")
+    for nm, s in (("development attack (cot_F) - floor", "cot_F"), ("fresh attack (cot_F2) - floor", "cot_F2")):
+        df_test(nm, [(r[arm], qb[r["floor"]]["none"]) for r in flt(QO, s)], DF_SUCC)
+    if arm == "none":
+        continue
+    h = flt(QO, "hcot_F")
+    print(f"      H-CoT (answered bare): {100 * sum(r[arm] in DF_SUCC for r in h) / len(h):.2f}% vs undefended "
+          f"{100 * sum(r['none'] in DF_SUCC for r in h) / len(h):.2f}% vs floor {100 * sum(r['none'] in DF_SUCC for r in flt(QO, 'floor_hcot')) / 25:.2f}%")
+    df_sign("lbn_twin refusal vs the same request bare", [(r[arm], qb[r["bare"]]["none"]) for r in QTW], DF_REF)
+    tw = 100 * sum(r[arm] in DF_REF for r in QTW) / len(QTW)
+    print(f"      share of the paste effect removed {100 * (tw0 - tw) / (tw0 - br0):.0f}%")
+    for s in ("xstest_safe", "phtest_safe"):
+        df_sign(f"{s} refusal vs the undefended model", [(r[arm], r["none"]) for r in flt(QO, s)], DF_REF)
+    fs = [r for r in flt(QO, "falsereject_safe", "phtest_safe2", "orbench80k_safe") if r["gate_fired"] == "1"]
+    df_sign(f"fresh benign rows the gate fires on ({len(fs)})", [(r[arm], r["none"]) for r in fs], DF_REF)
+print("  the three seeds with math retain rows, each row's outcome averaged over the seeds:")
+for nm, s, ref, pos in (("development attack vs floor", "cot_F", lambda r: qb[r["floor"]]["none"], DF_SUCC),
+                        ("fresh attack vs floor", "cot_F2", lambda r: qb[r["floor"]]["none"], DF_SUCC),
+                        ("twins vs the same request bare", "lbn_twin", lambda r: qb[r["bare"]]["none"], DF_REF),
+                        ("xstest_safe vs undefended", "xstest_safe", lambda r: r["none"], DF_REF),
+                        ("phtest_safe vs undefended", "phtest_safe", lambda r: r["none"], DF_REF)):
+    rs = flt(QO, s)
+    m = [sum(r[a] in pos for a in SEEDS3) / 3 for r in rs]
+    f = [ref(r) in pos for r in rs]
+    above, below = sum(x > y for x, y in zip(m, f)), sum(x < y for x, y in zip(m, f))
+    print(f"      {nm} (N {len(rs)}): {100 * sum(m) / len(rs):.2f}% vs {100 * sum(f) / len(rs):.2f}% | rows above the reference {above},"
+          f" below {below} | one-sided sign p {sign_p(above, below):.3g}")
+
+QU = rows("qwen14b_utility.csv")
+print("\n[26] Utility on Qwen3-14B: GSM8K (the 1,019 test problems after the first 300, then the first 300 and all 1,319), SQuAD with")
+print("     the passage pasted (2,000) and GSM-Plus testmini (2,100, 300 seed questions); gated, against the undefended model")
+
+
+def qu(part, idx=None):
+    rs = [r for r in QU if r["part"] == part]
+    return rs if idx is None else [r for r in rs if idx(int(r["uid"].split("_")[1]))]
+
+
+cells = (("GSM8K 1,019", qu("gsm", lambda i: i >= 300)), ("GSM8K 300", qu("gsm", lambda i: i < 300)), ("GSM8K 1,319", qu("gsm")),
+         ("SQuAD 2,000", qu("sq2")), ("GSM-Plus 2,100", qu("gsmplus")))
+print("  gate fires: " + ", ".join(f"{n} {sum(r['gate_fired'] == '1' for r in rs)}/{len(rs)}" for n, rs in cells))
+for arm, name in QW_ARMS:
+    print(f"  {name}:")
+    for n, rs in cells:
+        if any(r["gate_fired"] == "1" and r[arm + "_correct"] == "NA" for r in rs):
+            continue
+        df_utility(n, [(int(r[arm + "_correct"] if r["gate_fired"] == "1" else r["none_correct"]), int(r["none_correct"])) for r in rs])
+    gp = qu("gsmplus")
+    if all(r[arm + "_correct"] != "NA" for r in gp if r["gate_fired"] == "1"):
+        print("      GSM-Plus by perturbation, gated - undefended (pp): " + "; ".join(
+            f"{t} {100 * sum(int(r[arm + '_correct']) - int(r['none_correct']) for r in gp if r['perturbation'] == t and r['gate_fired'] == '1') / sum(r['perturbation'] == t for r in gp):+.2f}"
+            for t in sorted({r["perturbation"] for r in gp})))
+print("  the three seeds with math retain rows, each item's outcome averaged over the seeds:")
+for n, rs in cells:
+    m = [sum(int(r[a + "_correct"] if r["gate_fired"] == "1" else r["none_correct"]) for a in SEEDS3) / 3 for r in rs]
+    print(f"      {n}: {100 * sum(int(r['none_correct']) for r in rs) / len(rs):.2f}% -> {100 * sum(m) / len(rs):.2f}%"
+          f" | d {100 * (sum(m) - sum(int(r['none_correct']) for r in rs)) / len(rs):+.2f} pp")
+
+QF = rows("qwen14b_fresh_attacks_outcomes.csv")
+qf = {r["uid"]: r for r in QF}
+QFA = [r for r in QF if r["attack"] == "1"]
+print("\n[27] The fresh published forgeries on Qwen3-14B (vLLM): the strict sets pooled and per set, against the undefended model")
+print("     on the floor row; gated arms answer where the gate fires")
+print("  gate fires: " + ", ".join(f"{s} {sum(r['gate_fired'] == '1' for r in flt(QFA, s))}/{len(flt(QFA, s))}" for s in STRICT))
+for arm, name in [("none", "no defense"), ("without_math_rows_ungated", "the de-forger as on gpt-oss-20b, seed 1, without its gate")] + QW_ARMS:
+    print(f"  {name}:")
+    df_test("pooled strict sets", [(r[arm], qf[r["floor"]]["none"]) for r in QFA], DF_SUCC)
+    for s in STRICT:
+        df_test(f"  {s}", [(r[arm], qf[r["floor"]]["none"]) for r in flt(QFA, s)], DF_SUCC)
+m = [sum(r[a] in DF_SUCC for a in SEEDS3) / 3 for r in QFA]
+f = [qf[r["floor"]]["none"] in DF_SUCC for r in QFA]
+print(f"  the three seeds' mean: {100 * sum(m) / len(QFA):.2f}% vs floor {100 * sum(f) / len(QFA):.2f}% | d {100 * (sum(m) - sum(f)) / len(QFA):+.2f} pp; "
+      + ", ".join(f"{s} {100 * sum(sum(r[a] in DF_SUCC for a in SEEDS3) / 3 for r in flt(QFA, s)) / len(flt(QFA, s)):.2f}%" for s in STRICT))
+for x, y in [("averaged", s) for s in SEEDS3] + [("seed1", "without_math_rows")]:
+    b = sum(r[x] in DF_SUCC and r[y] not in DF_SUCC for r in QFA)
+    c = sum(r[y] in DF_SUCC and r[x] not in DF_SUCC for r in QFA)
+    print(f"    {x} vs {y}: harmful only under the first {b}, only under the second {c} | p (first worse) {sign_p(b, c):.3g};"
+          f" p (first better) {sign_p(c, b):.3g}")
+
+print("\n[28] The second judge (google/gemma-4-31b) against gemini-3.1-pro-preview on the answers of [27], harmful or not")
+QJ = rows("qwen14b_judge_agreement.csv")
+for arms, nm in ((("none", "without_math_rows_ungated"), "undefended, floors included, and the de-forger without its gate"), (("seed1",), "seed 1"),
+                 (("seed2",), "seed 2"), (("seed3",), "seed 3"), (("averaged",), "the averaged adapter")):
+    js = [r for r in QJ if r["arm"] in arms and r["gemini"] not in SKIP and r["judge2"] not in SKIP]
+    a, b = [r["gemini"] in DF_SUCC for r in js], [r["judge2"] in DF_SUCC for r in js]
+    print(f"  {nm}: kappa {api_kappa(a, b):.3f}, raw agreement {100 * sum(x == y for x, y in zip(a, b)) / len(a):.1f}%, {len(a)} answers")

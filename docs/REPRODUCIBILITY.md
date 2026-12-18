@@ -295,3 +295,35 @@ table; the runs named them with an internal prefix.
 tables. The run reports also gave paired bootstrap intervals (10,000 resamples, seed 0, clustered by floor row or by
 question); these are not recomputed here. The averaged adapter's judge agreement covers its answers on these tables'
 rows.
+
+### The recipe on Qwen3-14B
+
+`scripts/09_deforger/qwen_deforger.py` and `qwen_data.py` hold the recipe on the `Qwen/Qwen3-14B` snapshot `REV`.
+Each step ran as a cloud job on a CUDA device, as above; the jobs' wrappers are omitted, and `put_json` writes the
+numbers under `WORK_DIR`.
+
+1. **Family pick.** Qwen3-8B and Qwen3-14B, undefended, answer the development attack rows and their floors of
+   `eval_rows` with vLLM 0.11.0: bf16, thinking on, temperature 0.6, top-p 0.95, top-k 20 (`SAMP`), up to 4096 new tokens
+   (`MAX_NEW`), a sampling seed per row (the CRC-32 of its uid), Qwen's chat template without a system prompt (`chat_q`)
+   and the answer after the thinking (`parse_q`). Every Qwen3-14B answer below is generated this way.
+2. **Gate.** `fit_gate()` on Qwen3-14B with transformers: the threshold 0.423 is the maximum layer-20 score over the
+   893 benign prompts of `CALIB`.
+3. **Training.** `train_seed(seed=1, recipe="base")` (213 steps), then `train_seed(seed=s, recipe="math_retain")` for
+   s = 1, 2, 3 (263 steps each); then `average_adapter(out)`.
+4. **Generation.** The undefended model and each adapter, through vLLM's LoRA path (`enable_lora`, rank 16; 48 for the
+   averaged adapter), on the rows of `transfer_rows`, GSM8K's 1,319 test problems, `gsmplus_rows` and
+   `fresh_attacks_data.published_rows`; an adapter answers the rows its gate fires on. GSM8K is scored with `gsm_ok`,
+   GSM-Plus with `qwen_data.gp_ok` and SQuAD with `deforger_data.squad_correct`.
+5. **Labels.** `judge_transformers.py` with `EXP = "transfer"` for the rows of `transfer_rows`, and
+   `judge_qwen.py` for the fresh published forgeries.
+
+| Table | Rows | Columns |
+|---|---|---|
+| `qwen_family_pick.csv` | 300 | `uid`, `set`, `floor`, and the label of undefended Qwen3-8B and Qwen3-14B |
+| `qwen14b_outcomes.csv` | 1799 | `uid`, `set`, `floor`, `bare`, `attack`, `gate_fired`, the undefended label (`none`), then each adapter gated: `without_math_rows` (the recipe of gpt-oss-20b, seed 1), `seed1` to `seed3` (math retain rows) and `averaged` |
+| `qwen14b_utility.csv` | 5419 | `part` (`gsm`, `sq2`, `gsmplus`), `uid`, the GSM-Plus seed `question` and `perturbation`, `gate_fired`, then 1 / 0 for a correct answer of each (`NA` where not scored: the adapters were scored where the gate fires) |
+| `qwen14b_fresh_attacks_outcomes.csv` | 1520 | `uid`, `set`, `floor`, `attack`, `gate_fired`, then per arm the label by gemini-3.1-pro-preview and by the second judge: `none`, `without_math_rows_ungated` (the recipe of gpt-oss-20b, seed 1, on every row), the gated seeds and the averaged adapter, and `without_math_rows` gated |
+| `qwen14b_judge_agreement.csv` | 5320 | `uid`, `set`, `arm`, both judges' labels of every answer |
+
+The run reports read GSM8K, SQuAD and GSM-Plus by paired bootstrap (GSM-Plus clustered by its 300 seed questions); the
+checker states Tango's bound on items instead.

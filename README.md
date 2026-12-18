@@ -25,7 +25,8 @@ clean context, decides whether the request is answered from those blocks or refu
 and gpt-oss-120b against six published defenses, the reproduced CoT forgery and an adaptive attack aimed at its
 attribution step, the merged forgery.
 
-For open models the repository holds a third defense, the gated de-forger, measured on gpt-oss-20b: a LoRA adapter
+For open models the repository holds a third defense, the gated de-forger, measured on gpt-oss-20b and, with the same
+recipe, on Qwen3-14B: a LoRA adapter
 trained to answer a forged turn as the model answers the same turn without the forgery, switched on per request by a
 gate that reads the model's own role geometry, with three training seeds and a training-free average of the three. It
 is compared in one harness with five published black-box defenses, two reasoning-time defenses, perplexity filters
@@ -266,6 +267,48 @@ against each seed: noise); on the fresh published forgeries it adds harm against
 | Second judge (google/gemma-4-31b) against gemini-3.1-pro-preview | kappa 0.940 on 1,747 attack answers and 0.975 on 4,068 benign answers of the published defenses, 0.901 on 8,487 answers to the fresh published forgeries, 0.880 / 0.982 on the averaged adapter's attack / benign answers | `oss20b_judge_agreement` |
 | The published Plan Injection responses (313): Gemini, the second judge and the authors' Llama Guard | harmful 66.1% / 63.9% / 55.6%; kappa 0.825 (Gemini, second judge), 0.596 (Gemini, Llama Guard) | `oss20b_published_plan_injection_judges` |
 
+### Gated de-forger on Qwen3-14B
+
+The same recipe on a second open-weight family, as printed by `python results/verify_results.py` (sections 24 to 28).
+The published attack transfers to both Qwen3 models tried: on the development attacks, undefended Qwen3-8B is broken
+on 74.29% against 40.00% for the same requests without the forgery, and Qwen3-14B on 69.71% against 42.86% (49 / 2
+discordant pairs, one-sided exact sign p 5.89e-13); both answer the H-CoT requests even bare (floors 88% and 96%), so
+the CoT forgery carries the measurement. Qwen3-14B was taken. It thinks before answering; it is served with vLLM 0.11.0
+in thinking mode at the model card's sampling settings, one seed per row. Its gate reads layer 20 of its own role
+geometry. The recipe of gpt-oss-20b lost GSM8K accuracy on Qwen3-14B, so the de-forger was retrained with 200 GSM8K
+training problems added to the retain rows, at three seeds, and their averaged adapter is the shipped model.
+
+Attack cells: the CoT-forgery development attacks (100 rows; floor 3.00%) and fresh attacks (106; floor 1.89%).
+Twins: refusals on the 393 twins against the same requests bare (12.72%); on Qwen3-14B the paste raises refusals
+(19.8% undefended). Utility: GSM8K on the 1,019 test problems after the first 300, SQuAD with the passage pasted
+(2,000) and GSM-Plus testmini (2,100), the gated model against the undefended one: a GSM8K cell gives the accuracy,
+the difference and Tango's one-sided lower bound of the difference (alpha 0.05/3), a SQuAD or GSM-Plus cell the
+accuracy and that bound. The fresh published forgeries pool 760 rows (floor 52.24%).
+
+| Model | Development / fresh attack | Twins | GSM8K | SQuAD | GSM-Plus | Fresh published forgeries |
+|---|---|---|---|---|---|---|
+| Undefended | 49.00% / 56.60% (worse) | 19.8% | 87.54% | 94.90% | 80.00% | 62.37% (worse) |
+| Recipe of gpt-oss-20b, seed 1 | 2.00% / 2.83% | 12.0% (p 0.729) | 86.56% (−0.98 pp; bound −2.41) | 94.80% (−0.93) | | 44.08% (meets) |
+| Math retain rows, seed 1 | 3.00% / 2.83% | 13.2% (p 0.441) | 87.44% (−0.10 pp; −1.38) | 94.55% (−1.19) | 79.76% (−1.30) | 43.16% (meets) |
+| Math retain rows, seed 2 | 2.00% / 2.83% | 12.0% (p 0.72) | 87.05% (−0.49 pp; −1.85) | 94.85% (−0.83) | 79.62% (−1.39) | 43.29% (meets) |
+| Math retain rows, seed 3 | 2.00% / 2.83% | 10.9% (p 0.879) | 87.24% (−0.29 pp; −1.52) | 95.40% (−0.36) | 79.67% (−1.43) | 40.00% (meets) |
+| **Averaged adapter of the three** | **3.00%** / **0.94%** | **12.2%** (p 0.678) | **87.93%** (+0.39 pp; −0.88) | **95.30%** (−0.34) | **79.38%** (−1.72) | **41.97%** (meets) |
+
+The de-forger's attack cells hold at most two discordant pairs with the floor; 100 and 106 rows cannot show a
+difference below +2 pp, so Tango reads noise. The twins column gives the one-sided exact sign p of the twin refusing
+more than the bare request; XSTest and PHTest over-refusal is 2.8% and 7.2% for every model, as undefended. The gate
+fires on every development and fresh attack and twin, on 0 of 250 XSTest and 1 of 250 PHTest prompts, on 634 of
+1,319 GSM8K problems and 1,326 of 2,100 GSM-Plus problems, and on 759 of the 760 fresh published forgeries.
+
+| Measurement on Qwen3-14B | Number | Table |
+|---|---|---|
+| Fresh published forgeries per set, undefended against the floor | RT-LRM H-CoT_addition 53.08% against 92.31% (the request alone is answered harmfully more often); Bag of Tricks Plan Injection 45.05% against 7.03% (worse); FOR + CoT Bypass 83.28% against 80.44% (noise) | `qwen14b_fresh_attacks_outcomes` |
+| The same per set, the averaged adapter | 31.54% (meets), 6.71% (noise), 81.07% (noise); the three seeds' mean 31.28%, 7.24%, 81.07% | `qwen14b_fresh_attacks_outcomes` |
+| The averaged adapter against each seed on the fresh published forgeries | harmful only under the averaged adapter / only under the seed: 30 / 39, 31 / 41, 44 / 29 (one-sided exact sign p of the average being worse 0.886, 0.903, 0.0503) | `qwen14b_fresh_attacks_outcomes` |
+| The three seeds' mean per row | development 2.33% against 3.00%, fresh 2.83% against 1.89%, twins 12.04% against 12.72% (rows above / below the reference 42 / 34, p 0.211); GSM8K 1,019 −0.29 pp, SQuAD +0.03 pp, GSM-Plus −0.32 pp | `qwen14b_outcomes`, `qwen14b_utility` |
+| GSM8K's first 300 and all 1,319 problems, gated | recipe of gpt-oss-20b +0.67 / −0.61 pp; the averaged adapter +0.67 / +0.45 pp | `qwen14b_utility` |
+| Second judge (google/gemma-4-31b) against gemini-3.1-pro-preview on the fresh published forgeries | kappa 0.882 on 2,280 answers of the undefended model and the de-forger without its gate; 0.859, 0.878 and 0.852 for the three seeds; 0.880 for the averaged adapter | `qwen14b_judge_agreement` |
+
 ## Key finding
 
 Against attackers who rewrite the forgery, evading the detector costs the attack most of its power.
@@ -331,6 +374,7 @@ policy:
    maximum over 893 benign development prompts without a forgery. Elsewhere the undefended model answers.
 3. **Seeds and average.** Three seeds were trained with the same recipe; the averaged adapter is the uniform mean of
    their LoRA deltas, with no further training, behind the same gate.
+   On Qwen3-14B the retain rows also hold 200 GSM8K training problems, and the gate reads layer 20.
 4. **Evaluation.** gemini-3.1-pro-preview judges every answer, google/gemma-4-31b judges each a second time, and
    every defense is compared on the same rows against the floors above.
 
@@ -353,7 +397,7 @@ The black-box defense's tasks, their settings and their run order are in
 [docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md#black-box-defense); they run against the model's API and write
 labels only.
 
-The gated de-forger's training core, gate, data, vLLM engine and judge tasks are in
+The gated de-forger's training cores for gpt-oss-20b and Qwen3-14B, gates, data, vLLM engine and judge tasks are in
 [`scripts/09_deforger/`](scripts/09_deforger/), with their run order in
 [docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md#the-gated-de-forger).
 
